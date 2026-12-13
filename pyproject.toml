@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "iodine-cesium-clustering"
+version = "0.1.0"
+description = "Cluster MARIS seawater samples by their I-129 and Cs-137 activities"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Unai Abascal Ruiz" }]
+license = "MIT" 
+dependencies = ["openpyxl", "pandas", "requests", "scikit-learn", "matplotlib"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
