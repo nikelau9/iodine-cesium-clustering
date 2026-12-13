@@ -10,10 +10,11 @@ readme = "README.md"
 requires-python = ">=3.10"
 authors = [{ name = "Unai Abascal Ruiz" }]
 license = "MIT" 
-dependencies = ["openpyxl", "pandas", "requests", "scikit-learn", "matplotlib"]
+dependencies = ["openpyxl", "pandas", "requests", "scikit-learn", "matplotlib", "maris-explorer @ git+https://github.com/nikelau9/maris-explorer"]
 
 [project.optional-dependencies]
 dev = ["pytest"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
