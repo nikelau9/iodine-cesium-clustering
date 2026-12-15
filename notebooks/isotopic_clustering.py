@@ -256,7 +256,7 @@ CLUSTER_CONFIG = {
     #   stability  -> k with the highest mean ARI between seeds
     #                 and in bootstrap.
     #   silhouette -> k with the highest silhouette.
-    "k_fixed": 10,  # None = automatic (k_criterion within k_range).
+    "k_fixed": None,  # None = automatic (k_criterion within k_range).
     #   Write a number (e.g. 11) to fix k by hand.
     #   With "k_scan": False it runs faster (no k comparison).
     "kmeans_n_init": 20,
