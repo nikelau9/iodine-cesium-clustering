@@ -7,6 +7,7 @@ import pandas as pd
 
 from iodinecesiumclustering.pairing import pair_measurements
 from iodinecesiumclustering.cleaning import clean_pairs
+from iodinecesiumclustering.decay import HALF_LIFE_YEARS, decay_correct
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 RAW = DATA / "raw"
@@ -31,6 +32,15 @@ print(pairs["areaName_i129"].value_counts())
 # %% 3b. Clean
 pairs = clean_pairs(pairs)
 print("Clean pairs:", pairs.shape)
+
+# %% 3c. Decay correction of Cs-137 to the reference date
+REFERENCE_DATE = "2026-12-15"
+ratio = decay_correct(
+    1, pairs["begPeriod"], HALF_LIFE_YEARS["Cs-137"], REFERENCE_DATE
+)
+pairs["activity_cs137_ref"] = pairs["activity_cs137"] * ratio
+pairs["uncertanity_cs137_ref"] = pairs["uncertanity_cs137"] * ratio
+print(pairs[["samplingYear", "activity_cs137", "activity_cs137_ref"]].head())
 
 # %% 4. Save
 pairs.to_csv(PROCESSED / "pairs.csv", index=False)
