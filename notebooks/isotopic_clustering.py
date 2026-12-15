@@ -149,7 +149,7 @@ COL_DATE = "Sampling date"  # only filled for MARIS rows
 #   MARIS rows without a value in an active variable (e.g. Temperature) are
 #   removed, because imputing them with the median of other regions has no
 #   physical meaning.
-INCLUDE_MARIS = True
+INCLUDE_MARIS = False
 MARIS_PAIRS_PATH = ROOT / "data" / "processed" / "pairs.csv"
 MARIS_DECAY_DATE = None
 
@@ -184,11 +184,11 @@ VARIABLES = {
     "I129": {"use": False, "log": True, "weight": 1.0},
     "ratio": {"use": True, "log": True, "weight": 1.0},  # 129I/137Cs
     "Temperature": {
-        "use": True,
+        "use": False,
         "log": False,
         "weight": 0.3,
     },  # no log (T < 0)
-    "Salinity": {"use": True, "log": False, "weight": 0.3},
+    "Salinity": {"use": False, "log": False, "weight": 0.3},
     "Depth": {"use": True, "log": True, "weight": 0.3},
     "Latitude": {"use": False, "log": False, "weight": 1.0},
     "Longitude": {
@@ -211,8 +211,10 @@ LONGITUDE_MODE = "0_360"
 #               in turn until k does not change.
 #   "manual" -> the "weight" column of VARIABLES is used.
 #   beta: exponent of weighted k-means (> 1). Larger beta -> more similar weights.
+#         With beta = 2 one variable can take almost all the weight; 3 is safer.
+#   max_share: warn if one variable takes more than this share of the influence.
 WEIGHTS_MODE = "auto"
-AUTO_WEIGHTS = {"beta": 2.0, "max_rounds": 5}
+AUTO_WEIGHTS = {"beta": 3.0, "max_rounds": 5, "max_share": 0.5}
 
 # ══════════════════════════════════════════════════════════════════════════
 #   PHYSICAL RULES  <- special cases assigned by threshold (use True/False)
@@ -248,13 +250,13 @@ EXPECTED_DEPTH_RANGE = (8, 4000)  # only to warn about odd values
 CLUSTER_CONFIG = {
     "method": "kmeans",
     "k_scan": True,  # compare several k (elbow, silhouette, BIC, stability)
-    "k_range": range(3, 15),  # values of k that are tried (k = 3 to 14)
+    "k_range": range(7, 20),  # values of k that are tried (k = 3 to 14)
     "k_criterion": "bic",  # "bic", "stability" or "silhouette"
     #   bic        -> k with the lowest BIC (Gaussian mixture).
     #   stability  -> k with the highest mean ARI between seeds
     #                 and in bootstrap.
     #   silhouette -> k with the highest silhouette.
-    "k_fixed": None,  # None = automatic (k_criterion within k_range).
+    "k_fixed": 10,  # None = automatic (k_criterion within k_range).
     #   Write a number (e.g. 11) to fix k by hand.
     #   With "k_scan": False it runs faster (no k comparison).
     "kmeans_n_init": 20,
@@ -996,6 +998,12 @@ if WEIGHTS_MODE == "auto":
         "[Auto weights] Relative influence on the distance: "
         + ", ".join(f"{n}={p:.1%}" for n, p in zip(FEATURES, influence))
     )
+    top = int(np.argmax(influence))
+    if influence[top] > AUTO_WEIGHTS["max_share"]:
+        print(
+            f"  ⚠ WARNING: {FEATURES[top]} takes {influence[top]:.0%} of the influence: "
+            "the clustering is almost one-dimensional. Increase beta or use manual weights."
+        )
     print("  (the Monte Carlo and the bootstrap keep these weights fixed)\n")
 
 # 2D PCA ONLY for plotting (on the already weighted data).
