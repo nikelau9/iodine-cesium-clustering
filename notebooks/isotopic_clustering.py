@@ -4,7 +4,7 @@ Isotopic clustering of seawater samples by 129I and 137Cs.
 Author      : Unai Abascal Ruiz
 Affiliation : University of Seville / Nuclear Physics Group
 
-Features: selectable variables (True/False) + min-max scaling + fixed weights
+Features: selectable variables (True/False) + min-max scaling + automatic or fixed weights
 + automatic outliers (LOF) + algorithm stability (seeds, bootstrap)
 + Monte Carlo propagation of measurement errors.
 
@@ -12,7 +12,7 @@ HOW TO USE
     Everything is chosen in BLOCK 1, table VARIABLES. Each variable has:
       use    -> True / False  (enters the clustering or not)
       log    -> True / False  (log10 before scaling)
-      weight -> number        (effective influence in k-means ∝ weight²)
+      weight -> number        (only with WEIGHTS_MODE = "manual"; influence ∝ weight²)
 
 AVAILABLE VARIABLES
     137Cs, 129I, ratio 129I/137Cs, Temperature, Salinity, Depth,
@@ -26,6 +26,13 @@ AVAILABLE VARIABLES
       "sin_cos" (two columns, no cut at all).
 
 SCALING: MinMaxScaler (0-1), then the weight of each variable.
+
+WEIGHTS (Block 1, WEIGHTS_MODE):
+    "auto"   -> the weight of each variable is learned from the data with
+                weighted k-means (Huang et al., 2005): variables that are
+                tight inside the clusters get more weight, noisy ones less,
+                constant ones 0. No external grouping is used.
+    "manual" -> the "weight" column of VARIABLES is used.
 
 UNCERTAINTY (two sources, kept separate):
     - Block 5, algorithm: k chosen by each seed, ARI between seeds with k fixed,
@@ -89,11 +96,10 @@ from sklearn.metrics import (
 )
 
 from iodinecesiumclustering.conversion import OWN_COLUMNS, maris_to_own_format
+from iodinecesiumclustering.weighting import column_multipliers, learn_weights
 
 print("=" * 70)
-print(
-    "  ISOTOPIC CLUSTERING — fixed weights (no optimisation against Figure 4)"
-)
+print("  ISOTOPIC CLUSTERING — weights learned from the data or fixed by hand")
 print("=" * 70)
 
 
@@ -110,7 +116,7 @@ try:
 except NameError:
     ROOT = Path.cwd()
 
-EXCEL_NAME = "Datosdefinitivos_ML1_15_11_2026_GrupoFig4.xlsx"
+EXCEL_NAME = "Datosdefinitivos_ML1_15_11_2026.xlsx"
 EXCEL_PATH = ROOT / "data" / "own" / EXCEL_NAME
 OUTPUT_DIR = ROOT / "data" / "results" / "isotopic_clustering"
 print(f"[Paths] Excel  : {EXCEL_PATH}")
@@ -129,7 +135,7 @@ COL_DEPTH = "Depth"
 COL_TS_SOURCE = "Fuente_T_S"  # informative
 COL_TS_NOTE = "Nota_calidad_T_S"  # informative
 COL_MANUAL_GROUP = (
-    "Grupo_Fig4"  # manual grouping of Figure 4 (only to validate, not to fit)
+    "Grupo_manual"  # manual grouping (only to validate, never to fit)
 )
 COL_SOURCE = "Source"  # "own" or "MARIS" (added by the script)
 COL_DATE = "Sampling date"  # only filled for MARIS rows
@@ -198,6 +204,16 @@ VARIABLES = {
 #                them so that longitude counts as ONE variable
 LONGITUDE_MODE = "0_360"
 
+# ── Variable weights ─────────────────────────────────────────────────────────
+#   "auto"   -> learned from the data with weighted k-means (Huang et al., 2005).
+#               The "weight" column of VARIABLES is ignored. The weights depend
+#               on k and the best k depends on the weights, so both are refined
+#               in turn until k does not change.
+#   "manual" -> the "weight" column of VARIABLES is used.
+#   beta: exponent of weighted k-means (> 1). Larger beta -> more similar weights.
+WEIGHTS_MODE = "auto"
+AUTO_WEIGHTS = {"beta": 2.0, "max_rounds": 5}
+
 # ══════════════════════════════════════════════════════════════════════════
 #   PHYSICAL RULES  <- special cases assigned by threshold (use True/False)
 #   The condition is an expression with the variables:
@@ -232,7 +248,7 @@ EXPECTED_DEPTH_RANGE = (8, 4000)  # only to warn about odd values
 CLUSTER_CONFIG = {
     "method": "kmeans",
     "k_scan": True,  # compare several k (elbow, silhouette, BIC, stability)
-    "k_range": range(8, 12),  # values of k that are tried (k = 8 to 11)
+    "k_range": range(3, 15),  # values of k that are tried (k = 3 to 14)
     "k_criterion": "bic",  # "bic", "stability" or "silhouette"
     #   bic        -> k with the lowest BIC (Gaussian mixture).
     #   stability  -> k with the highest mean ARI between seeds
@@ -300,8 +316,10 @@ LABEL_OF = {
 ACTIVE_VARS = [v for v, c in VARIABLES.items() if c["use"]]
 if not ACTIVE_VARS:
     raise ValueError("[ERROR] No variable has use=True in VARIABLES.")
+if WEIGHTS_MODE not in ("auto", "manual"):
+    raise ValueError("[ERROR] WEIGHTS_MODE must be 'auto' or 'manual'.")
 for v in ACTIVE_VARS:
-    if VARIABLES[v]["weight"] <= 0:
+    if WEIGHTS_MODE == "manual" and VARIABLES[v]["weight"] <= 0:
         raise ValueError(f"[ERROR] '{v}' has use=True but weight <= 0.")
 if VARIABLES["Temperature"]["use"] and VARIABLES["Temperature"]["log"]:
     raise ValueError(
@@ -333,7 +351,8 @@ print("  -> Active variables:")
 for v in ACTIVE_VARS:
     c = VARIABLES[v]
     extra = f" ({LONGITUDE_MODE})" if v == "Longitude" else ""
-    print(f"      {v:12s} log={str(c['log']):5s} weight={c['weight']}{extra}")
+    weight_text = "auto" if WEIGHTS_MODE == "auto" else c["weight"]
+    print(f"      {v:12s} log={str(c['log']):5s} weight={weight_text}{extra}")
 print(
     f"  -> Monte Carlo: {'active' if MONTECARLO_CONFIG['active'] else 'off'} "
     f"({MONTECARLO_CONFIG['n_iter']} iterations)"
@@ -726,6 +745,10 @@ def build_X_raw(vals):
 
 def preprocess(df):
     X_raw, names, weight_vector = build_X_raw(base_values(df))
+    if WEIGHTS_MODE == "auto":
+        weight_vector = np.ones_like(
+            weight_vector
+        )  # learned later, in Block 4
     scaler = MinMaxScaler()
     X = scaler.fit_transform(X_raw) * weight_vector
     influence = weight_vector**2 / (weight_vector**2).sum()
@@ -835,28 +858,6 @@ if OUTLIERS["active"]:
         )
     )
 
-# 2D PCA ONLY for plotting (on the already weighted data).
-_pca_vis = PCA(
-    n_components=min(2, N_FEATURES), random_state=CLUSTER_CONFIG["seed"]
-)
-X_vis = _pca_vis.fit_transform(X)
-_var_exp = _pca_vis.explained_variance_ratio_
-if N_FEATURES == 1:  # with one variable there is no PC2: filled with zeros
-    X_vis = np.column_stack([X_vis, np.zeros(len(X_vis))])
-    _var_exp = np.append(_var_exp, 0.0)
-print(
-    f"[2D PCA] Explained variance PC1/PC2: {_var_exp[0]*100:.1f}% / {_var_exp[1]*100:.1f}%"
-)
-_loadings = pd.DataFrame(
-    _pca_vis.components_.T,
-    index=FEATURES,
-    columns=["PC1", "PC2"][: _pca_vis.n_components_],
-)
-print(
-    "[2D PCA] Loadings (they also reflect the weights, not only the physical variance):"
-)
-print(_loadings.to_string())
-
 
 # %% ══════════════════════════════════════════════════════════════════════════
 #    ████  BLOCK 4 — CLUSTERING  ████
@@ -939,6 +940,85 @@ def stability_by_k(Z, ks_, n_boot=50, n_seeds=10):
             )
         )
     return out
+
+
+# ── Automatic weights (weighted k-means) ─────────────────────────────────────
+def pick_k(Z):
+    """k chosen by k_criterion within k_range, on the matrix Z."""
+    ks_ = [kk for kk in CLUSTER_CONFIG["k_range"] if 2 <= kk < len(Z)]
+    criterion = CLUSTER_CONFIG["k_criterion"]
+    if criterion == "bic":
+        return ks_[int(np.argmin(bic_by_k(Z, ks_, CLUSTER_CONFIG["seed"])))]
+    if criterion == "silhouette":
+        return choose_k_by_silhouette(
+            Z, ks_, CLUSTER_CONFIG["seed"], CLUSTER_CONFIG["kmeans_n_init"]
+        )[0]
+    return ks_[int(np.argmax([e[2] for e in stability_by_k(Z, ks_)]))]
+
+
+LEARNED_WEIGHTS = None
+if WEIGHTS_MODE == "auto":
+    beta = AUTO_WEIGHTS["beta"]
+    XC_unit = X[MASK_CL]  # min-max scaled, all weights = 1
+    print(
+        f"[Auto weights] Weighted k-means (Huang et al., 2005), beta = {beta}"
+    )
+    k_round = CLUSTER_CONFIG["k_fixed"] or pick_k(XC_unit)
+    for rnd in range(1, AUTO_WEIGHTS["max_rounds"] + 1):
+        LEARNED_WEIGHTS, _ = learn_weights(
+            XC_unit,
+            k_round,
+            beta=beta,
+            seed=CLUSTER_CONFIG["seed"],
+            n_init=CLUSTER_CONFIG["kmeans_n_init"],
+        )
+        Z = XC_unit * column_multipliers(LEARNED_WEIGHTS, beta)
+        k_next = CLUSTER_CONFIG["k_fixed"] or pick_k(Z)
+        print(
+            f"  round {rnd}: weights learned with k = {k_round} -> "
+            + ", ".join(
+                f"{n}={w:.3f}" for n, w in zip(FEATURES, LEARNED_WEIGHTS)
+            )
+            + f"  (best k with these weights = {k_next})"
+        )
+        if k_next == k_round:
+            break
+        k_round = k_next
+    else:
+        print(
+            "  ⚠ WARNING: k still changes after max_rounds; the last weights are used."
+        )
+    WEIGHT_VECTOR = column_multipliers(LEARNED_WEIGHTS, beta)
+    X = X * WEIGHT_VECTOR
+    XC = X[MASK_CL]
+    influence = WEIGHT_VECTOR**2 / (WEIGHT_VECTOR**2).sum()
+    print(
+        "[Auto weights] Relative influence on the distance: "
+        + ", ".join(f"{n}={p:.1%}" for n, p in zip(FEATURES, influence))
+    )
+    print("  (the Monte Carlo and the bootstrap keep these weights fixed)\n")
+
+# 2D PCA ONLY for plotting (on the already weighted data).
+_pca_vis = PCA(
+    n_components=min(2, N_FEATURES), random_state=CLUSTER_CONFIG["seed"]
+)
+X_vis = _pca_vis.fit_transform(X)
+_var_exp = _pca_vis.explained_variance_ratio_
+if N_FEATURES == 1:  # with one variable there is no PC2: filled with zeros
+    X_vis = np.column_stack([X_vis, np.zeros(len(X_vis))])
+    _var_exp = np.append(_var_exp, 0.0)
+print(
+    f"[2D PCA] Explained variance PC1/PC2: {_var_exp[0]*100:.1f}% / {_var_exp[1]*100:.1f}%"
+)
+_loadings = pd.DataFrame(
+    _pca_vis.components_.T,
+    index=FEATURES,
+    columns=["PC1", "PC2"][: _pca_vis.n_components_],
+)
+print(
+    "[2D PCA] Loadings (they also reflect the weights, not only the physical variance):"
+)
+print(_loadings.to_string())
 
 
 bics, stab = [], []
@@ -1894,7 +1974,18 @@ with pd.ExcelWriter(results_path, engine="openpyxl") as writer:
             "Parameter": "active RULES",
             "Value": str([(r["name"], r["condition"]) for r in ACTIVE_RULES]),
         },
-        {"Parameter": "scaling", "Value": "MinMax (0-1) + explicit weights"},
+        {"Parameter": "scaling", "Value": "MinMax (0-1) + weights"},
+        {"Parameter": "WEIGHTS_MODE", "Value": WEIGHTS_MODE},
+        {
+            "Parameter": "learned weights (sum 1)",
+            "Value": (
+                ""
+                if LEARNED_WEIGHTS is None
+                else str(
+                    dict(zip(FEATURES, LEARNED_WEIGHTS.round(4).tolist()))
+                )
+            ),
+        },
         {
             "Parameter": "weights per column",
             "Value": str(dict(zip(FEATURES, WEIGHT_VECTOR.tolist()))),
@@ -1963,6 +2054,7 @@ print(f"  Clustering columns           : {FEATURES}")
 print(
     f"  Weights per column           : {dict(zip(FEATURES, WEIGHT_VECTOR.tolist()))}"
 )
+print(f"  Weights mode                 : {WEIGHTS_MODE}")
 print(f"  k                            : {k}")
 print(f"  Silhouette / Davies-Bouldin  : {sil:.4f} / {db:.4f}")
 print(f"  Mean ARI between seeds       : {ari_off_diagonal.mean():.3f}")
