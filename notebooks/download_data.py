@@ -1,3 +1,6 @@
+"""Download I-129 and Cs-137 seawater data from MARIS and save them to disk."""
+
+# %% 0. Settings
 from pathlib import Path
 
 import pandas as pd
@@ -22,23 +25,18 @@ COLUMNS = [
     "temperature",  # only in some records
 ]
 
-
 RAW = Path(__file__).resolve().parents[1] / "data" / "raw"
 RAW.mkdir(parents=True, exist_ok=True)
 
-# %% 1. Get data
-
+# %% 1. Download all I-129
 i129 = get_measurements("seawater", ["I-129"], 1990, 2025, columns=COLUMNS)
+print("I-129:", i129.shape)
 
+# %% 2. Years with I-129 (there are far fewer I-129 than Cs-137 measurements)
+years = [int(year) for year in sorted(i129["samplingYear"].unique())]
+print("Years with I-129:", years)
 
-cs137 = get_measurements("seawater", ["Cs-137"], 1990, 2025, columns=COLUMNS)
-
-
-# %% 2. Years with I-129, due to there are so many Cs-137 mesurements
-years = sorted(i129["samplingYear"].unique())
-
-
-# %% 3. Download Cs-137 in those years
+# %% 3. Download Cs-137 only in those years
 cs137_tables = []
 for year in years:
     table = get_measurements(
@@ -47,7 +45,7 @@ for year in years:
     cs137_tables.append(table)
 
 cs137 = pd.concat(cs137_tables, ignore_index=True)
-
+print("Cs-137:", cs137.shape)
 
 # %% 4. Save the raw data
 i129.to_csv(RAW / "i129_seawater.csv", index=False)
